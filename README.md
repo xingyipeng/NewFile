@@ -2,6 +2,15 @@
 
 当前版本：**v1.2.1**
 
+## 仓库与下载
+
+| 平台 | 仓库 | 安装包 |
+|---|---|---|
+| GitHub | https://github.com/xingyipeng/NewFile | [Releases](https://github.com/xingyipeng/NewFile/releases) |
+| Gitee | https://gitee.com/zztting_admin/NewFile | [Releases](https://gitee.com/zztting_admin/NewFile/releases) |
+
+> Gitee 的安装包直链对匿名脚本会返回 403（它的登录校验），在浏览器里打开 release 页面点下载即可。
+
 在 macOS「访达」里右键就能新建文本文件 —— 原生访达没有这个功能，这里用 **FinderSync 扩展**实现。
 
 ## 使用
