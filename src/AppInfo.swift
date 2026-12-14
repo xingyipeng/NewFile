@@ -4,7 +4,7 @@ import Foundation
 enum AppInfo {
     /// 英文名（app 文件名、菜单标题都用它）
     static let name = "NewFile"
-    static let version = "1.3.0"
+    static let version = "1.4.0"
     static let bundleID = "com.xyp.newfile"
     static let extensionBundleID = "com.xyp.newfile.finder"
 
@@ -14,6 +14,8 @@ enum AppInfo {
     static let releasePageBase = "https://gitee.com/moolan_user/NewFile/releases/tag/"
     /// 仓库主页
     static let repoPage = "https://gitee.com/moolan_user/NewFile"
+    /// 下载地址解析：Gitee 的 release 附件对匿名脚本会 403/404，改从 GitHub 同 tag 取 dmg
+    static let githubReleaseTagAPI = "https://api.github.com/repos/xingyipeng/NewFile/releases/tags/"
 
     /// 语义化版本比较：lhs > rhs 返回 1，相等 0，小于 -1
     static func compare(_ lhs: String, _ rhs: String) -> Int {

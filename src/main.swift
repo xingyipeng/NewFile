@@ -232,12 +232,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 let order = AppInfo.compare(latest, AppInfo.version)
                 if order > 0 {
                     self.hintLabel.stringValue = "发现新版本 v\(latest)"
-                    self.showUpdateAlert(
-                        title: "发现新版本 v\(latest)",
-                        message: "\(releaseName)\n当前版本 v\(AppInfo.version)，可下载更新。",
-                        buttons: dmgURL == nil ? ["打开发布页", "稍后"] : ["下载", "打开发布页", "稍后"],
-                        links: dmgURL == nil ? [pageURL] : [dmgURL!, pageURL]
-                    )
+                    let alert = NSAlert()
+                    alert.messageText = "发现新版本 v\(latest)"
+                    alert.informativeText = "\(releaseName)\n当前版本 v\(AppInfo.version)。" +
+                        (dmgURL == nil ? "" : "\n点「下载并安装」会在应用内下载、替换并自动重开。")
+                    if dmgURL != nil { alert.addButton(withTitle: "下载并安装") }
+                    alert.addButton(withTitle: "打开发布页")
+                    alert.addButton(withTitle: "稍后")
+                    let response = alert.runModal()
+                    let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                    let index = response.rawValue - first
+                    if dmgURL != nil {
+                        switch index {
+                        case 0: self.downloadAndInstall(tag: rawTag, giteeAsset: dmgURL, version: latest)
+                        case 1: NSWorkspace.shared.open(URL(string: pageURL)!)
+                        default: break
+                        }
+                    } else if index == 0 {
+                        NSWorkspace.shared.open(URL(string: pageURL)!)
+                    }
                 } else if order == 0 {
                     self.hintLabel.stringValue = "已是最新版本 v\(AppInfo.version)"
                     self.showUpdateAlert(
@@ -257,6 +270,173 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 }
             }
         }.resume()
+    }
+
+
+    // MARK: - 应用内更新
+
+    private var isUpdating = false
+
+    private func downloadAndInstall(tag: String, giteeAsset: String?, version: String) {
+        guard !isUpdating else { return }
+        isUpdating = true
+        hintLabel.stringValue = "正在准备下载 v\(version)…"
+
+        resolveDownloadURL(tag: tag, giteeAsset: giteeAsset) { resolved in
+            guard let resolved = resolved else {
+                self.isUpdating = false
+                self.hintLabel.stringValue = "下载失败"
+                self.warn("拿不到可用的下载地址。\nGitee 的安装包直链对脚本请求会拒绝，可到发布页手动下载。")
+                return
+            }
+            if let target = URL(string: resolved) {
+                self.startDownload(url: target, version: version)
+            } else {
+                self.isUpdating = false
+                self.hintLabel.stringValue = "下载失败"
+                self.warn("下载地址无效：\(resolved)")
+            }
+        }
+    }
+
+    /// 优先用 GitHub 同 tag 的 dmg（匿名可下），拿不到再退回 Gitee 直链
+    private func resolveDownloadURL(tag: String, giteeAsset: String?,
+                                    completion: @escaping (String?) -> Void) {
+        guard let url = URL(string: AppInfo.githubReleaseTagAPI + tag) else {
+            completion(giteeAsset)
+            return
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("NewFile/" + AppInfo.version, forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: request) { data, _, _ in
+            guard let data,
+                  let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let assets = payload["assets"] as? [[String: Any]],
+                  let dmg = assets.first(where: { (($0["name"] as? String) ?? "").hasSuffix(".dmg") }),
+                  let link = dmg["browser_download_url"] as? String else {
+                DispatchQueue.main.async { completion(giteeAsset) }
+                return
+            }
+            DispatchQueue.main.async { completion(link) }
+        }.resume()
+    }
+
+    private func startDownload(url: URL, version: String) {
+        hintLabel.stringValue = "正在下载 v\(version)…"
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 120
+        request.setValue("NewFile/" + AppInfo.version, forHTTPHeaderField: "User-Agent")
+
+        let task = URLSession.shared.downloadTask(with: request) { tmpURL, response, error in
+            DispatchQueue.main.async {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard let tmpURL, error == nil, status == 200 else {
+                    self.isUpdating = false
+                    self.hintLabel.stringValue = "下载失败"
+                    let reason = error?.localizedDescription ?? "HTTP \(status)"
+                    self.warn("下载失败：\(reason)")
+                    return
+                }
+                do {
+                    try self.stageAndInstall(dmgAt: tmpURL, version: version)
+                } catch {
+                    self.isUpdating = false
+                    self.hintLabel.stringValue = "安装失败"
+                    self.warn("安装失败：\(error.localizedDescription)")
+                }
+            }
+        }
+        task.resume()
+    }
+
+    private func stageAndInstall(dmgAt tmpURL: URL, version: String) throws {
+        let fm = FileManager.default
+        let dmg = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("NewFile-\(version).dmg")
+        try? fm.removeItem(at: dmg)
+        try fm.moveItem(at: tmpURL, to: dmg)
+
+        hintLabel.stringValue = "正在解包 v\(version)…"
+        let mountPoint = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("NewFileMnt")
+        try? fm.removeItem(at: mountPoint)
+        try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+
+        let attach = run("/usr/bin/hdiutil",
+                         ["attach", dmg.path, "-nobrowse", "-noverify", "-quiet",
+                          "-mountpoint", mountPoint.path])
+        guard attach.contains("/Volumes") || fm.fileExists(atPath: mountPoint.path) else {
+            throw NSError(domain: "NewFile", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "挂载 dmg 失败"])
+        }
+
+        defer {
+            _ = run("/usr/bin/hdiutil", ["detach", mountPoint.path, "-quiet", "-force"])
+            try? fm.removeItem(at: mountPoint)
+            try? fm.removeItem(at: dmg)
+        }
+
+        let sourceApp = mountPoint.appendingPathComponent("NewFile.app")
+        guard fm.fileExists(atPath: sourceApp.path) else {
+            throw NSError(domain: "NewFile", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "dmg 里没找到 NewFile.app"])
+        }
+
+        let staged = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("NewFile-staged.app")
+        try? fm.removeItem(at: staged)
+        try fm.copyItem(at: sourceApp, to: staged)
+
+        hintLabel.stringValue = "正在安装 v\(version)…"
+        let installDir = Bundle.main.bundleURL.deletingLastPathComponent()
+        try runInstallerScript(staged: staged, installDir: installDir, version: version)
+
+        // 交给后台脚本收尾，本进程退出
+        NSApp.terminate(nil)
+    }
+
+    private func runInstallerScript(staged: URL, installDir: URL, version: String) throws {
+        let target = installDir.appendingPathComponent("NewFile.app")
+        let extID = AppInfo.extensionBundleID
+        let helper = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("newfile-update.sh")
+
+        let script = """
+        #!/bin/sh
+        # NewFile 自动更新收尾脚本
+        APP="\(target.path)"
+        STAGED="\(staged.path)"
+        PID="\(ProcessInfo.processInfo.processIdentifier)"
+
+        # 等旧进程退出
+        i=0
+        while [ $i -lt 120 ]; do
+          kill -0 "$PID" 2>/dev/null || break
+          sleep 0.5
+          i=$((i+1))
+        done
+
+        rm -rf "$APP.old"
+        if [ -d "$APP" ]; then mv "$APP" "$APP.old" || exit 1; fi
+        ditto "$STAGED" "$APP" || { mv "$APP.old" "$APP" 2>/dev/null; exit 1; }
+
+        xattr -cr "$APP"
+        pluginkit -a "$APP/Contents/PlugIns/NewTextFileFinder.appex"
+        pluginkit -e use -i "\(extID)"
+        killall Finder
+
+        rm -rf "$APP.old" "$STAGED" "$0"
+        open -a "$APP"
+        """
+
+        try script.write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [helper.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
     }
 
     /// links 与按钮一一对应：点哪个按钮就打开对应的链接，最后一个按钮通常表示「稍后/好」
