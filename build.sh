@@ -141,28 +141,34 @@ fi
 mkdir -p "$DEST_DIR"
 DEST="$DEST_DIR/$APP_NAME.app"
 
-echo "==> 安装到 $DEST"
-rm -rf "$DEST"
-ditto "$APP" "$DEST"
+if [ "${SKIP_INSTALL:-0}" = "1" ]; then
+  echo "==> 跳过安装（SKIP_INSTALL=1），仅构建 + 打包"
+  PKG_SRC="$APP"
+else
+  echo "==> 安装到 $DEST"
+  rm -rf "$DEST"
+  ditto "$APP" "$DEST"
 
-echo "==> 注册扩展"
-open -g "$DEST" >/dev/null 2>&1 || true
-sleep 3
-pluginkit -a "$DEST/Contents/PlugIns/NewTextFileFinder.appex" || true
-pluginkit -e use -i "$EXT_ID" || true
+  echo "==> 注册扩展"
+  open -g "$DEST" >/dev/null 2>&1 || true
+  sleep 3
+  pluginkit -a "$DEST/Contents/PlugIns/NewTextFileFinder.appex" || true
+  pluginkit -e use -i "$EXT_ID" || true
 
-echo "==> 重启访达以加载扩展"
-killall Finder >/dev/null 2>&1 || true
+  echo "==> 重启访达以加载扩展"
+  killall Finder >/dev/null 2>&1 || true
 
-echo "==> 结果"
-pluginkit -m -i "$EXT_ID" || true
-echo "done: $DEST"
+  echo "==> 结果"
+  pluginkit -m -i "$EXT_ID" || true
+  echo "done: $DEST"
+  PKG_SRC="$DEST"
+fi
 
 if [ "${MAKE_DMG:-0}" = "1" ]; then
   echo "==> 打包 dmg"
   rm -rf "$DIST/staging"
   mkdir -p "$DIST/staging"
-  ditto "$DEST" "$DIST/staging/$APP_NAME.app"
+  ditto "$PKG_SRC" "$DIST/staging/$APP_NAME.app"
   ln -s /Applications "$DIST/staging/Applications"
   # 通用包（多架构）不加后缀；只编单架构时才标注架构，避免 Intel 用户装错
   if [ "$(echo $ARCHS | wc -w | tr -d ' ')" -gt 1 ]; then
