@@ -16,8 +16,8 @@ macOS 原生只能在访达里右键「新建文件夹」，没有「新建文�
 
 ## 安装
 
-1. 下载 `NewFile-x.y.z.dmg`（[GitHub Releases](https://github.com/xingyipeng/NewFile/releases) / [Gitee Releases](https://gitee.com/moolan_user/NewFile/releases)）
-   —— 通用二进制，Apple Silicon / Intel 通用，最低 macOS 11
+1. 下载 `NewFile-x.y.z-universal.dmg`（[GitHub Releases](https://github.com/xingyipeng/NewFile/releases) / [Gitee Releases](https://gitee.com/moolan_user/NewFile/releases)）
+   —— `universal` 表示通用二进制，Apple Silicon / Intel 共用一个包，最低 macOS 11
 2. 打开 dmg，把 **NewFile.app** 拖进 Applications
 3. 打开 App → 勾上「扩展已启用」→ 访达里右键即可看到「新建文件 ›」
 
@@ -52,7 +52,7 @@ MAKE_DMG=1 ./build.sh   # 额外产出 dist/NewFile-<版本>.dmg
 ARCHS=arm64 ./build.sh  # 只编 arm64（默认 arm64 + x86_64 通用）
 ```
 
-默认产出通用二进制（`lipo` 合并的 arm64 + x86_64，最低 macOS 11），一个 dmg 两种机器都能装。
+默认产出通用二进制（`lipo` 合并的 arm64 + x86_64，最低 macOS 11），文件名带 `-universal`；只编单架构时文件名会带架构名（如 `-arm64`）。
 
 名称、版本号、Bundle ID 都在 `src/AppInfo.swift` 里改。
 
