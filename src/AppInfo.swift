@@ -4,12 +4,14 @@ import Foundation
 enum AppInfo {
     /// 英文名（app 文件名、菜单标题都用它）
     static let name = "NewFile"
-    static let version = "1.5.6"
+    static let version = "1.6.0"
     static let bundleID = "com.xyp.newfile"
     static let extensionBundleID = "com.xyp.newfile.finder"
 
-    /// 检查更新：读 Gitee 仓库的「最新 Release」（公开接口，无需 token）
+    /// 检查更新：Gitee 优先，GitHub 兜底/取更高版本（两个都是公开接口，无需 token）
     static let releaseAPI = "https://gitee.com/api/v5/repos/moolan_user/NewFile/releases/latest"
+    static let githubReleaseAPI = "https://api.github.com/repos/xingyipeng/NewFile/releases/latest"
+    static let githubPageBase = "https://github.com/xingyipeng/NewFile/releases/tag/"
     /// Release 页面地址前缀，用于「打开发布页」
     static let releasePageBase = "https://gitee.com/moolan_user/NewFile/releases/tag/"
     /// 仓库主页

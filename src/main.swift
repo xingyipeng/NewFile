@@ -243,90 +243,134 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         NSApp.mainMenu = mainMenu
     }
 
-    @objc private func checkForUpdates() {
-        guard let url = URL(string: AppInfo.releaseAPI) else { return }
-        hintLabel.stringValue = "正在检查更新…"
+    /// 一路来源的版本信息
+    private struct ReleaseInfo {
+        let source: String
+        let tag: String
+        let version: String
+        let name: String
+        let pageURL: String
+        let dmgURL: String?
+        let dmgSize: Int64?
+    }
 
+    @objc private func checkForUpdates() {
+        hintLabel.stringValue = "正在检查更新…（Gitee / GitHub）"
+
+        var gitee: ReleaseInfo?
+        var github: ReleaseInfo?
+        let group = DispatchGroup()
+
+        group.enter()
+        fetchRelease(source: "Gitee",
+                     api: AppInfo.releaseAPI,
+                     pageBase: AppInfo.releasePageBase) { gitee = $0; group.leave() }
+
+        group.enter()
+        fetchRelease(source: "GitHub",
+                     api: AppInfo.githubReleaseAPI,
+                     pageBase: AppInfo.githubPageBase) { github = $0; group.leave() }
+
+        group.notify(queue: .main) { [weak self] in
+            self?.evaluateReleases(gitee: gitee, github: github)
+        }
+    }
+
+    private func fetchRelease(source: String, api: String, pageBase: String,
+                              completion: @escaping (ReleaseInfo?) -> Void) {
+        guard let url = URL(string: api) else { completion(nil); return }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = 12
         request.setValue("NewFile/" + AppInfo.version, forHTTPHeaderField: "User-Agent")
 
         URLSession.shared.dataTask(with: request) { data, _, error in
-            DispatchQueue.main.async {
-                if let error {
-                    self.hintLabel.stringValue = "检查更新失败"
-                    self.showUpdateAlert(
-                        title: "检查更新失败",
-                        message: "网络请求出错：\(error.localizedDescription)\n可稍后再试。",
-                        buttons: ["好"],
-                        links: []
-                    )
-                    return
-                }
-                guard let data,
-                      let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let rawTag = payload["tag_name"] as? String else {
-                    self.hintLabel.stringValue = "检查更新失败"
-                    self.showUpdateAlert(
-                        title: "检查更新失败",
-                        message: "没有拿到版本信息，可到发布页手动查看。",
-                        buttons: ["打开发布页", "好"],
-                        links: [AppInfo.repoPage + "/releases"]
-                    )
-                    return
-                }
-
-                let latest = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
-                let releaseName = (payload["name"] as? String) ?? "v\(latest)"
-                let pageURL = AppInfo.releasePageBase + rawTag
-
-                let dmgURL = (payload["assets"] as? [[String: Any]])?
-                    .first { (($0["name"] as? String) ?? "").hasSuffix(".dmg") }
-                    .flatMap { $0["browser_download_url"] as? String }
-
-                let order = AppInfo.compare(latest, AppInfo.version)
-                if order > 0 {
-                    self.hintLabel.stringValue = "发现新版本 v\(latest)"
-                    let alert = NSAlert()
-                    alert.messageText = "发现新版本 v\(latest)"
-                    alert.informativeText = "\(releaseName)\n当前版本 v\(AppInfo.version)。" +
-                        (dmgURL == nil ? "" : "\n点「下载并安装」会在应用内下载、替换并自动重开。")
-                    if dmgURL != nil { alert.addButton(withTitle: "下载并安装") }
-                    alert.addButton(withTitle: "打开发布页")
-                    alert.addButton(withTitle: "稍后")
-                    let response = alert.runModal()
-                    let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-                    let index = response.rawValue - first
-                    if dmgURL != nil {
-                        switch index {
-                        case 0: self.downloadAndInstall(tag: rawTag, giteeAsset: dmgURL, version: latest)
-                        case 1: NSWorkspace.shared.open(URL(string: pageURL)!)
-                        default: break
-                        }
-                    } else if index == 0 {
-                        NSWorkspace.shared.open(URL(string: pageURL)!)
-                    }
-                } else if order == 0 {
-                    self.hintLabel.stringValue = "已是最新版本 v\(AppInfo.version)"
-                    self.showUpdateAlert(
-                        title: "已是最新版本",
-                        message: "当前 v\(AppInfo.version)，Gitee 上的最新版本也是 v\(latest)。",
-                        buttons: ["好"],
-                        links: []
-                    )
-                } else {
-                    self.hintLabel.stringValue = "当前版本比发布版更新（v\(AppInfo.version) > v\(latest)）"
-                    self.showUpdateAlert(
-                        title: "当前版本更新",
-                        message: "本地 v\(AppInfo.version) 比 Gitee 上的 v\(latest) 更新（开发版）。",
-                        buttons: ["好"],
-                        links: []
-                    )
-                }
+            guard error == nil, let data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let tag = json["tag_name"] as? String else {
+                DispatchQueue.main.async { completion(nil) }
+                return
             }
+            let assets = json["assets"] as? [[String: Any]] ?? []
+            let dmg = assets.first { (($0["name"] as? String) ?? "").hasSuffix(".dmg") }
+            let info = ReleaseInfo(
+                source: source,
+                tag: tag,
+                version: tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")),
+                name: (json["name"] as? String) ?? tag,
+                pageURL: pageBase + tag,
+                dmgURL: dmg?["browser_download_url"] as? String,
+                dmgSize: (dmg?["size"] as? NSNumber)?.int64Value
+            )
+            DispatchQueue.main.async { completion(info) }
         }.resume()
     }
 
+    private func evaluateReleases(gitee: ReleaseInfo?, github: ReleaseInfo?) {
+        let candidates = [gitee, github].compactMap { $0 }
+        let reachable = [(gitee.map { "Gitee v\($0.version)" }),
+                         (github.map { "GitHub v\($0.version)" })].compactMap { $0 }.joined(separator: " / ")
+
+        guard let best = candidates.max(by: { AppInfo.compare($0.version, $1.version) < 0 }) else {
+            hintLabel.stringValue = "检查更新失败"
+            showUpdateAlert(
+                title: "检查更新失败",
+                message: "Gitee 和 GitHub 都没连上。\n可到发布页手动查看，或稍后再试。",
+                buttons: ["打开发布页", "好"],
+                links: [AppInfo.repoPage + "/releases"]
+            )
+            return
+        }
+
+        // 下载地址优先用 GitHub 同 tag 的资产（Gitee 直链对脚本会拒绝）
+        let githubForBest = (github?.tag == best.tag) ? github : nil
+        let downloadURL = githubForBest?.dmgURL ?? (best.source == "GitHub" ? best.dmgURL : nil)
+        let sizeValue = githubForBest?.dmgSize ?? best.dmgSize
+        let sizeText = sizeValue.map { "（" + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + "）" } ?? ""
+        let sourceLine = "来源：\(best.source) ｜ 检测结果：\(reachable)"
+
+        switch AppInfo.compare(best.version, AppInfo.version) {
+        case 1:
+            hintLabel.stringValue = "发现新版本 v\(best.version)（\(best.source)）"
+            let alert = NSAlert()
+            alert.messageText = "发现新版本 v\(best.version)"
+            alert.informativeText = "\(best.name)\(sizeText)\n\(sourceLine)\n当前版本 v\(AppInfo.version)。" +
+                (downloadURL == nil ? "" : "\n点「下载并安装」会在应用内下载、替换并自动重开。")
+            if downloadURL != nil { alert.addButton(withTitle: "下载并安装") }
+            alert.addButton(withTitle: "打开发布页")
+            alert.addButton(withTitle: "稍后")
+
+            let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            let index = alert.runModal().rawValue - first
+            if downloadURL != nil {
+                switch index {
+                case 0: downloadAndInstall(tag: best.tag, giteeAsset: best.dmgURL,
+                                           preferred: downloadURL, version: best.version)
+                case 1: NSWorkspace.shared.open(URL(string: best.pageURL)!)
+                default: break
+                }
+            } else if index == 0 {
+                NSWorkspace.shared.open(URL(string: best.pageURL)!)
+            }
+
+        case 0:
+            hintLabel.stringValue = "已是最新版本 v\(AppInfo.version)"
+            showUpdateAlert(
+                title: "已是最新版本",
+                message: "当前 v\(AppInfo.version)。\n\(sourceLine)",
+                buttons: ["好"],
+                links: []
+            )
+
+        default:
+            hintLabel.stringValue = "当前版本比发布版更新（v\(AppInfo.version)）"
+            showUpdateAlert(
+                title: "当前版本更新",
+                message: "本地 v\(AppInfo.version) 比发布版 v\(best.version) 更新（开发版）。\n\(sourceLine)",
+                buttons: ["好"],
+                links: []
+            )
+        }
+    }
 
     // MARK: - 应用内更新
 
@@ -335,10 +379,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var progressBar: NSProgressIndicator!
     private var downloader: DownloadProgressHandler?
 
-    private func downloadAndInstall(tag: String, giteeAsset: String?, version: String) {
+    private func downloadAndInstall(tag: String, giteeAsset: String?,
+                                    preferred: String?, version: String) {
         guard !isUpdating else { return }
         isUpdating = true
         hintLabel.stringValue = "正在准备下载 v\(version)…"
+
+        if let preferred, let target = URL(string: preferred) {
+            startDownload(url: target, version: version)
+            return
+        }
 
         resolveDownloadURL(tag: tag, giteeAsset: giteeAsset) { resolved in
             guard let resolved = resolved else {
