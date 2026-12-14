@@ -62,6 +62,61 @@ final class MainContentView: NSView {
     }
 }
 
+
+/// 下载器：用 URLSessionDownloadDelegate 取进度（task.progress 在 302 跳转后会统计错）
+final class DownloadProgressHandler: NSObject, URLSessionDownloadDelegate {
+    var onProgress: ((Int64, Int64) -> Void)?
+    var onFinish: ((Result<URL, Error>) -> Void)?
+
+    private var session: URLSession?
+    private var finished = false
+
+    func start(_ request: URLRequest) {
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+        self.session = session
+        session.downloadTask(with: request).resume()
+    }
+
+    private func finish(_ result: Result<URL, Error>) {
+        guard !finished else { return }
+        finished = true
+        session?.finishTasksAndInvalidate()
+        session = nil
+        onFinish?(result)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        onProgress?(totalBytesWritten, totalBytesExpectedToWrite)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        // 必须在本回调返回前把文件搬走
+        let dest = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("NewFile-download-\(UUID().uuidString.prefix(8)).dmg")
+        do {
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.moveItem(at: location, to: dest)
+        } catch {
+            finish(.failure(error))
+            return
+        }
+        if let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 200 {
+            finish(.failure(NSError(domain: "NewFile", code: http.statusCode,
+                                    userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])))
+            return
+        }
+        finish(.success(dest))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { finish(.failure(error)) }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                          NSTableViewDataSource, NSTableViewDelegate {
 
@@ -278,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var isUpdating = false
     private var lastUpdateVersion = ""
     private var progressBar: NSProgressIndicator!
-    private var progressObservation: NSKeyValueObservation?
+    private var downloader: DownloadProgressHandler?
 
     private func downloadAndInstall(tag: String, giteeAsset: String?, version: String) {
         guard !isUpdating else { return }
@@ -337,59 +392,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         request.timeoutInterval = 120
         request.setValue("NewFile/" + AppInfo.version, forHTTPHeaderField: "User-Agent")
 
-        let task = URLSession.shared.downloadTask(with: request) { tmpURL, response, error in
-            DispatchQueue.main.async {
-                self.progressObservation = nil
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard let tmpURL, error == nil, status == 200 else {
-                    self.isUpdating = false
-                    self.hintLabel.stringValue = "下载失败"
-                    self.progressBar.isHidden = true
-                    let reason = error?.localizedDescription ?? "HTTP \(status)"
-                    self.warn("下载失败：\(reason)")
-                    return
-                }
-                // 先把临时文件搬走（handler 返回后系统的临时文件会被删除）
-                let dmg = URL(fileURLWithPath: NSTemporaryDirectory())
-                    .appendingPathComponent("NewFile-\(version).dmg")
-                do {
-                    try? FileManager.default.removeItem(at: dmg)
-                    try FileManager.default.moveItem(at: tmpURL, to: dmg)
-                } catch {
-                    self.isUpdating = false
-                    self.hintLabel.stringValue = "下载失败"
-                    self.warn("下载失败：\(error.localizedDescription)")
-                    return
-                }
-
+        let handler = DownloadProgressHandler()
+        handler.onProgress = { [weak self] done, total in
+            self?.updateDownloadProgress(done: done, total: total)
+        }
+        handler.onFinish = { [weak self] result in
+            guard let self else { return }
+            self.downloader = nil
+            switch result {
+            case .success(let file):
                 // 包很小，保证进度条与大小文字至少能被看到 1.2 秒
-                let elapsed = Date().timeIntervalSince(startedAt)
-                let wait = max(0, 1.2 - elapsed)
+                let wait = max(0, 1.2 - Date().timeIntervalSince(startedAt))
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
                     do {
-                        try self.stageAndInstall(dmg: dmg, version: version)
+                        try self.stageAndInstall(dmg: file, version: version)
                     } catch {
                         self.isUpdating = false
                         self.hintLabel.stringValue = "安装失败"
                         self.warn("安装失败：\(error.localizedDescription)")
                     }
                 }
+            case .failure(let error):
+                self.isUpdating = false
+                self.progressBar.isHidden = true
+                self.hintLabel.stringValue = "下载失败"
+                self.warn("下载失败：\(error.localizedDescription)")
             }
         }
-
-        progressObservation = task.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
-            DispatchQueue.main.async {
-                self?.updateDownloadProgress(progress)
-            }
-        }
-
-        task.resume()
+        downloader = handler
+        handler.start(request)
     }
 
-    private func updateDownloadProgress(_ progress: Progress) {
-        let done = progress.completedUnitCount
-        let total = progress.totalUnitCount
-        let fraction = max(0, min(1, progress.fractionCompleted))
+    private func updateDownloadProgress(done: Int64, total: Int64) {
+        let fraction = total > 0 ? max(0, min(1, Double(done) / Double(total))) : 0
         progressBar.doubleValue = fraction
 
         let doneText = ByteCountFormatter.string(fromByteCount: done, countStyle: .file)
