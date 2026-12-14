@@ -4,7 +4,7 @@ import Foundation
 enum AppInfo {
     /// 英文名（app 文件名、菜单标题都用它）
     static let name = "NewFile"
-    static let version = "1.5.3"
+    static let version = "1.5.4"
     static let bundleID = "com.xyp.newfile"
     static let extensionBundleID = "com.xyp.newfile.finder"
 
