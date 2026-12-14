@@ -307,68 +307,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func evaluateReleases(gitee: ReleaseInfo?, github: ReleaseInfo?) {
         let candidates = [gitee, github].compactMap { $0 }
-        let reachable = [(gitee.map { "Gitee v\($0.version)" }),
-                         (github.map { "GitHub v\($0.version)" })].compactMap { $0 }.joined(separator: " / ")
-
         guard let best = candidates.max(by: { AppInfo.compare($0.version, $1.version) < 0 }) else {
             hintLabel.stringValue = "检查更新失败"
-            showUpdateAlert(
-                title: "检查更新失败",
-                message: "Gitee 和 GitHub 都没连上。\n可到发布页手动查看，或稍后再试。",
-                buttons: ["打开发布页", "好"],
-                links: [AppInfo.repoPage + "/releases"]
-            )
+            showUpdateAlert(title: "检查更新失败",
+                            message: "网络不通，可到发布页手动下载。",
+                            buttons: ["打开发布页", "好"],
+                            links: [AppInfo.repoPage + "/releases"])
             return
         }
 
-        // 下载地址优先用 GitHub 同 tag 的资产（Gitee 直链对脚本会拒绝）
+        // 下载地址优先 GitHub 资产（Gitee 直链对脚本会拒绝）
         let githubForBest = (github?.tag == best.tag) ? github : nil
         let downloadURL = githubForBest?.dmgURL ?? (best.source == "GitHub" ? best.dmgURL : nil)
         let sizeValue = githubForBest?.dmgSize ?? best.dmgSize
-        let sizeText = sizeValue.map { "（" + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + "）" } ?? ""
-        let sourceLine = "来源：\(best.source) ｜ 检测结果：\(reachable)"
+        let sizeText = sizeValue.map { " ｜ " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""
 
         switch AppInfo.compare(best.version, AppInfo.version) {
         case 1:
-            hintLabel.stringValue = "发现新版本 v\(best.version)（\(best.source)）"
+            hintLabel.stringValue = "发现新版本 v\(best.version)"
             let alert = NSAlert()
             alert.messageText = "发现新版本 v\(best.version)"
-            alert.informativeText = "\(best.name)\(sizeText)\n\(sourceLine)\n当前版本 v\(AppInfo.version)。" +
-                (downloadURL == nil ? "" : "\n点「下载并安装」会在应用内下载、替换并自动重开。")
-            if downloadURL != nil { alert.addButton(withTitle: "下载并安装") }
-            alert.addButton(withTitle: "打开发布页")
-            alert.addButton(withTitle: "稍后")
-
-            let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            let index = alert.runModal().rawValue - first
+            alert.informativeText = "当前 v\(AppInfo.version)\(sizeText)"
             if downloadURL != nil {
-                switch index {
-                case 0: downloadAndInstall(tag: best.tag, giteeAsset: best.dmgURL,
-                                           preferred: downloadURL, version: best.version)
-                case 1: NSWorkspace.shared.open(URL(string: best.pageURL)!)
-                default: break
+                alert.addButton(withTitle: "下载并安装")
+                alert.addButton(withTitle: "稍后")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    downloadAndInstall(tag: best.tag, giteeAsset: best.dmgURL,
+                                       preferred: downloadURL, version: best.version)
                 }
-            } else if index == 0 {
-                NSWorkspace.shared.open(URL(string: best.pageURL)!)
+            } else {
+                alert.addButton(withTitle: "打开发布页")
+                alert.addButton(withTitle: "稍后")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(URL(string: best.pageURL)!)
+                }
             }
 
         case 0:
             hintLabel.stringValue = "已是最新版本 v\(AppInfo.version)"
-            showUpdateAlert(
-                title: "已是最新版本",
-                message: "当前 v\(AppInfo.version)。\n\(sourceLine)",
-                buttons: ["好"],
-                links: []
-            )
+            showUpdateAlert(title: "已是最新版本",
+                            message: "当前 v\(AppInfo.version)",
+                            buttons: ["好"], links: [])
 
         default:
-            hintLabel.stringValue = "当前版本比发布版更新（v\(AppInfo.version)）"
-            showUpdateAlert(
-                title: "当前版本更新",
-                message: "本地 v\(AppInfo.version) 比发布版 v\(best.version) 更新（开发版）。\n\(sourceLine)",
-                buttons: ["好"],
-                links: []
-            )
+            hintLabel.stringValue = "当前版本较新（v\(AppInfo.version)）"
+            showUpdateAlert(title: "当前版本较新",
+                            message: "本地 v\(AppInfo.version)，发布版 v\(best.version)。",
+                            buttons: ["好"], links: [])
         }
     }
 
