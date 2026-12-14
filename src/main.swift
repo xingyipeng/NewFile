@@ -276,6 +276,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     // MARK: - 应用内更新
 
     private var isUpdating = false
+    private var lastUpdateVersion = ""
+    private var progressBar: NSProgressIndicator!
+    private var progressObservation: NSKeyValueObservation?
 
     private func downloadAndInstall(tag: String, giteeAsset: String?, version: String) {
         guard !isUpdating else { return }
@@ -324,17 +327,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func startDownload(url: URL, version: String) {
+        lastUpdateVersion = version
         hintLabel.stringValue = "正在下载 v\(version)…"
+        progressBar.isHidden = false
+        progressBar.doubleValue = 0
+
         var request = URLRequest(url: url)
         request.timeoutInterval = 120
         request.setValue("NewFile/" + AppInfo.version, forHTTPHeaderField: "User-Agent")
 
         let task = URLSession.shared.downloadTask(with: request) { tmpURL, response, error in
             DispatchQueue.main.async {
+                self.progressObservation = nil
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard let tmpURL, error == nil, status == 200 else {
                     self.isUpdating = false
                     self.hintLabel.stringValue = "下载失败"
+                    self.progressBar.isHidden = true
                     let reason = error?.localizedDescription ?? "HTTP \(status)"
                     self.warn("下载失败：\(reason)")
                     return
@@ -348,7 +357,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 }
             }
         }
+
+        progressObservation = task.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
+            DispatchQueue.main.async {
+                self?.updateDownloadProgress(progress)
+            }
+        }
+
         task.resume()
+    }
+
+    private func updateDownloadProgress(_ progress: Progress) {
+        let done = progress.completedUnitCount
+        let total = progress.totalUnitCount
+        let fraction = max(0, min(1, progress.fractionCompleted))
+        progressBar.doubleValue = fraction
+
+        let doneText = ByteCountFormatter.string(fromByteCount: done, countStyle: .file)
+        if total > 0 {
+            let totalText = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+            let percent = Int((fraction * 100).rounded())
+            hintLabel.stringValue = "正在下载 v\(lastUpdateVersion)（\(doneText) / \(totalText)，\(percent)%）"
+        } else {
+            hintLabel.stringValue = "正在下载 v\(lastUpdateVersion)（已下载 \(doneText)）"
+        }
     }
 
     private func stageAndInstall(dmgAt tmpURL: URL, version: String) throws {
@@ -358,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         try? fm.removeItem(at: dmg)
         try fm.moveItem(at: tmpURL, to: dmg)
 
+        progressBar.doubleValue = 1
         hintLabel.stringValue = "正在解包 v\(version)…"
         let mountPoint = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("NewFileMnt")
         try? fm.removeItem(at: mountPoint)
@@ -387,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         try? fm.removeItem(at: staged)
         try fm.copyItem(at: sourceApp, to: staged)
 
-        hintLabel.stringValue = "正在安装 v\(version)…"
+        hintLabel.stringValue = "正在安装 v\(version)…（替换 App 并重注册扩展）"
         let installDir = Bundle.main.bundleURL.deletingLastPathComponent()
         try runInstallerScript(staged: staged, installDir: installDir, version: version)
 
@@ -543,8 +576,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return box
         }
 
+        progressBar = NSProgressIndicator()
+        progressBar.style = .bar
+        progressBar.isIndeterminate = false
+        progressBar.minValue = 0
+        progressBar.maxValue = 1
+        progressBar.doubleValue = 0
+        progressBar.isHidden = true
+
         let content = MainContentView()
-        let allViews: [NSView] = [versionLabel, addButton,
+        let allViews: [NSView] = [progressBar, versionLabel, addButton,
                                   scroll, hintLabel,
                                   workspaceTitle, workspaceLabel, openWorkspaceButton,
                                   extensionSwitch, updateButton] + actionButtons + separators
@@ -552,6 +593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
         let addButtonView = addButton!
         let switchView = extensionSwitch!
+        let progressView = progressBar!
         let hintView = hintLabel
         let workspaceView = workspaceLabel
 
@@ -583,7 +625,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             cursor -= 14
             hintView.frame = NSRect(x: margin, y: cursor, width: contentWidth - 70, height: 14)
             versionLabel.frame = NSRect(x: margin + contentWidth - 60, y: cursor, width: 60, height: 14)
-            cursor -= rowGap
+            cursor -= 6
+            progressView.frame = NSRect(x: margin, y: cursor, width: contentWidth, height: 6)
+            cursor -= 6
 
             cursor -= buttonHeight
             workspaceView.frame = NSRect(x: margin, y: cursor + 5, width: contentWidth - 100, height: 16)
