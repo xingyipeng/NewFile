@@ -63,6 +63,10 @@ ARCHS=arm64 ./build.sh  # 只编 arm64（默认 arm64 + x86_64 通用）
 - `src/FinderSyncExtension.swift`：`appex` 扩展，负责右键菜单和建文件
 - `src/main.swift`：宿主 App，负责类型/模版管理和扩展启停
 
+## 版本历史
+
+见 [CHANGELOG.md](CHANGELOG.md)。发版时会删掉中间的测试版，只保留里程碑版本。
+
 ## License
 
 MIT
