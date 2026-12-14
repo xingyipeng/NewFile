@@ -564,7 +564,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
             // —— 顶部：扩展控制 + 创建类型 ——
             let updateWidth: CGFloat = 90
-            let addWidth: CGFloat = 104
             let addHeight: CGFloat = 30
             let rowHeight: CGFloat = 30
 

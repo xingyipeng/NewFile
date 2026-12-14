@@ -18,17 +18,34 @@ EXT_ID="$(grep -o 'static let extensionBundleID = "[^"]*"' "$ROOT/src/AppInfo.sw
 rm -rf "$BUILD"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APPEX/Contents/MacOS"
 
-echo "==> 编译 Finder 扩展"
-swiftc -O -parse-as-library -module-name NewTextFileFinder \
-  -framework Cocoa -framework FinderSync \
-  -Xlinker -e -Xlinker _NSExtensionMain \
-  "$ROOT/src/AppInfo.swift" "$ROOT/src/FileTypes.swift" "$ROOT/src/FinderSyncExtension.swift" \
-  -o "$APPEX/Contents/MacOS/NewTextFileFinder"
+# 通用二进制：Apple Silicon + Intel 都能跑
+ARCHS="${ARCHS:-arm64 x86_64}"
+MIN_MACOS="${MIN_MACOS:-11.0}"
 
-echo "==> 编译宿主 App"
-swiftc -O -framework Cocoa \
-  "$ROOT/src/AppInfo.swift" "$ROOT/src/FileTypes.swift" "$ROOT/src/main.swift" \
-  -o "$APP/Contents/MacOS/NewTextFile"
+echo "==> 编译 Finder 扩展: ${ARCHS}"
+EXT_SLICES=""
+for arch in $ARCHS; do
+  swiftc -O -parse-as-library -target "${arch}-apple-macos${MIN_MACOS}" \
+    -module-name NewTextFileFinder \
+    -framework Cocoa -framework FinderSync \
+    -Xlinker -e -Xlinker _NSExtensionMain \
+    "$ROOT/src/AppInfo.swift" "$ROOT/src/FileTypes.swift" "$ROOT/src/FinderSyncExtension.swift" \
+    -o "$BUILD/appex-$arch"
+  EXT_SLICES="$EXT_SLICES $BUILD/appex-$arch"
+done
+lipo -create -output "$APPEX/Contents/MacOS/NewTextFileFinder" $EXT_SLICES
+rm -f $EXT_SLICES
+
+echo "==> 编译宿主 App: ${ARCHS}"
+APP_SLICES=""
+for arch in $ARCHS; do
+  swiftc -O -target "${arch}-apple-macos${MIN_MACOS}" -framework Cocoa \
+    "$ROOT/src/AppInfo.swift" "$ROOT/src/FileTypes.swift" "$ROOT/src/main.swift" \
+    -o "$BUILD/app-$arch"
+  APP_SLICES="$APP_SLICES $BUILD/app-$arch"
+done
+lipo -create -output "$APP/Contents/MacOS/NewTextFile" $APP_SLICES
+rm -f $APP_SLICES
 
 echo "==> 生成图标"
 rm -rf "$BUILD/AppIcon.iconset"
@@ -59,7 +76,7 @@ cat > "$APPEX/Contents/Info.plist" <<PLIST
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>11.0</string>
+	<string>${MIN_MACOS}</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSExtension</key>
@@ -101,7 +118,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>11.0</string>
+	<string>${MIN_MACOS}</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>NSPrincipalClass</key>
