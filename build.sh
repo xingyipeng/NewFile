@@ -164,13 +164,12 @@ if [ "${MAKE_DMG:-0}" = "1" ]; then
   mkdir -p "$DIST/staging"
   ditto "$DEST" "$DIST/staging/$APP_NAME.app"
   ln -s /Applications "$DIST/staging/Applications"
-  # 通用包写 universal，单架构包写架构名，避免用户猜
+  # 通用包（多架构）不加后缀；只编单架构时才标注架构，避免 Intel 用户装错
   if [ "$(echo $ARCHS | wc -w | tr -d ' ')" -gt 1 ]; then
-    ARCH_TAG="universal"
+    DMG="$DIST/$APP_NAME-$VERSION.dmg"
   else
-    ARCH_TAG="$ARCHS"
+    DMG="$DIST/$APP_NAME-$VERSION-$ARCHS.dmg"
   fi
-  DMG="$DIST/$APP_NAME-$VERSION-$ARCH_TAG.dmg"
   rm -f "$DMG"
   hdiutil create -quiet -volname "$APP_NAME $VERSION" -srcfolder "$DIST/staging" \
     -fs HFS+ -format UDZO -ov "$DMG"
