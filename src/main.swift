@@ -328,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func startDownload(url: URL, version: String) {
         lastUpdateVersion = version
+        let startedAt = Date()
         hintLabel.stringValue = "正在下载 v\(version)…"
         progressBar.isHidden = false
         progressBar.doubleValue = 0
@@ -348,12 +349,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                     self.warn("下载失败：\(reason)")
                     return
                 }
+                // 先把临时文件搬走（handler 返回后系统的临时文件会被删除）
+                let dmg = URL(fileURLWithPath: NSTemporaryDirectory())
+                    .appendingPathComponent("NewFile-\(version).dmg")
                 do {
-                    try self.stageAndInstall(dmgAt: tmpURL, version: version)
+                    try? FileManager.default.removeItem(at: dmg)
+                    try FileManager.default.moveItem(at: tmpURL, to: dmg)
                 } catch {
                     self.isUpdating = false
-                    self.hintLabel.stringValue = "安装失败"
-                    self.warn("安装失败：\(error.localizedDescription)")
+                    self.hintLabel.stringValue = "下载失败"
+                    self.warn("下载失败：\(error.localizedDescription)")
+                    return
+                }
+
+                // 包很小，保证进度条与大小文字至少能被看到 1.2 秒
+                let elapsed = Date().timeIntervalSince(startedAt)
+                let wait = max(0, 1.2 - elapsed)
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                    do {
+                        try self.stageAndInstall(dmg: dmg, version: version)
+                    } catch {
+                        self.isUpdating = false
+                        self.hintLabel.stringValue = "安装失败"
+                        self.warn("安装失败：\(error.localizedDescription)")
+                    }
                 }
             }
         }
@@ -383,13 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
-    private func stageAndInstall(dmgAt tmpURL: URL, version: String) throws {
+    private func stageAndInstall(dmg: URL, version: String) throws {
         let fm = FileManager.default
-        let dmg = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("NewFile-\(version).dmg")
-        try? fm.removeItem(at: dmg)
-        try fm.moveItem(at: tmpURL, to: dmg)
-
         progressBar.doubleValue = 1
         hintLabel.stringValue = "正在解包 v\(version)…"
         let mountPoint = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("NewFileMnt")
