@@ -4,12 +4,30 @@ import Foundation
 enum AppInfo {
     /// 英文名（app 文件名、菜单标题都用它）
     static let name = "NewFile"
-    static let version = "1.2.1"
+    static let version = "1.3.0"
     static let bundleID = "com.xyp.newfile"
     static let extensionBundleID = "com.xyp.newfile.finder"
 
-    /// 检查更新用的地址：返回 JSON，例如
-    /// { "version": "1.2.0", "url": "https://example.com/NewFile-1.2.0.dmg" }
-    /// 留空则「检查更新」只提示当前版本
-    static let updateCheckURL = ""
+    /// 检查更新：读 Gitee 仓库的「最新 Release」（公开接口，无需 token）
+    static let releaseAPI = "https://gitee.com/api/v5/repos/moolan_user/NewFile/releases/latest"
+    /// Release 页面地址前缀，用于「打开发布页」
+    static let releasePageBase = "https://gitee.com/moolan_user/NewFile/releases/tag/"
+    /// 仓库主页
+    static let repoPage = "https://gitee.com/moolan_user/NewFile"
+
+    /// 语义化版本比较：lhs > rhs 返回 1，相等 0，小于 -1
+    static func compare(_ lhs: String, _ rhs: String) -> Int {
+        func parts(_ v: String) -> [Int] {
+            v.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+                .split(separator: ".")
+                .map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
+        }
+        let a = parts(lhs), b = parts(rhs)
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0
+            let y = i < b.count ? b[i] : 0
+            if x != y { return x > y ? 1 : -1 }
+        }
+        return 0
+    }
 }

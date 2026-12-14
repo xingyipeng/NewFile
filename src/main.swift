@@ -189,52 +189,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func checkForUpdates() {
-        guard !AppInfo.updateCheckURL.isEmpty,
-              let url = URL(string: AppInfo.updateCheckURL) else {
-            let alert = NSAlert()
-            alert.messageText = "已是最新版本"
-            alert.informativeText = "当前版本 v\(AppInfo.version)。\n（未配置更新源，可在 src/AppInfo.swift 的 updateCheckURL 填地址）"
-            alert.addButton(withTitle: "好")
-            alert.runModal()
-            return
-        }
-
+        guard let url = URL(string: AppInfo.releaseAPI) else { return }
         hintLabel.stringValue = "正在检查更新…"
-        URLSession.shared.dataTask(with: url) { data, _, error in
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("NewFile/" + AppInfo.version, forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: request) { data, _, error in
             DispatchQueue.main.async {
-                guard error == nil, let data,
-                      let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let latest = payload["version"] as? String else {
-                    let alert = NSAlert()
-                    alert.messageText = "检查更新失败"
-                    alert.informativeText = "请稍后再试，或手动打开下载页。"
-                    alert.addButton(withTitle: "好")
-                    alert.runModal()
+                if let error {
                     self.hintLabel.stringValue = "检查更新失败"
+                    self.showUpdateAlert(
+                        title: "检查更新失败",
+                        message: "网络请求出错：\(error.localizedDescription)\n可稍后再试。",
+                        buttons: ["好"],
+                        links: []
+                    )
+                    return
+                }
+                guard let data,
+                      let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rawTag = payload["tag_name"] as? String else {
+                    self.hintLabel.stringValue = "检查更新失败"
+                    self.showUpdateAlert(
+                        title: "检查更新失败",
+                        message: "没有拿到版本信息，可到发布页手动查看。",
+                        buttons: ["打开发布页", "好"],
+                        links: [AppInfo.repoPage + "/releases"]
+                    )
                     return
                 }
 
-                if latest == AppInfo.version {
-                    let alert = NSAlert()
-                    alert.messageText = "已是最新版本"
-                    alert.informativeText = "当前 v\(AppInfo.version)。"
-                    alert.addButton(withTitle: "好")
-                    alert.runModal()
-                    self.hintLabel.stringValue = "已是最新版本 v\(AppInfo.version)"
-                } else {
-                    let alert = NSAlert()
-                    alert.messageText = "发现新版本 v\(latest)"
-                    alert.informativeText = "当前版本 v\(AppInfo.version)，可前往下载。"
-                    alert.addButton(withTitle: "下载")
-                    alert.addButton(withTitle: "稍后")
-                    if alert.runModal() == .alertFirstButtonReturn,
-                       let link = payload["url"] as? String, let target = URL(string: link) {
-                        NSWorkspace.shared.open(target)
-                    }
+                let latest = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+                let releaseName = (payload["name"] as? String) ?? "v\(latest)"
+                let pageURL = AppInfo.releasePageBase + rawTag
+
+                let dmgURL = (payload["assets"] as? [[String: Any]])?
+                    .first { (($0["name"] as? String) ?? "").hasSuffix(".dmg") }
+                    .flatMap { $0["browser_download_url"] as? String }
+
+                let order = AppInfo.compare(latest, AppInfo.version)
+                if order > 0 {
                     self.hintLabel.stringValue = "发现新版本 v\(latest)"
+                    self.showUpdateAlert(
+                        title: "发现新版本 v\(latest)",
+                        message: "\(releaseName)\n当前版本 v\(AppInfo.version)，可下载更新。",
+                        buttons: dmgURL == nil ? ["打开发布页", "稍后"] : ["下载", "打开发布页", "稍后"],
+                        links: dmgURL == nil ? [pageURL] : [dmgURL!, pageURL]
+                    )
+                } else if order == 0 {
+                    self.hintLabel.stringValue = "已是最新版本 v\(AppInfo.version)"
+                    self.showUpdateAlert(
+                        title: "已是最新版本",
+                        message: "当前 v\(AppInfo.version)，Gitee 上的最新版本也是 v\(latest)。",
+                        buttons: ["好"],
+                        links: []
+                    )
+                } else {
+                    self.hintLabel.stringValue = "当前版本比发布版更新（v\(AppInfo.version) > v\(latest)）"
+                    self.showUpdateAlert(
+                        title: "当前版本更新",
+                        message: "本地 v\(AppInfo.version) 比 Gitee 上的 v\(latest) 更新（开发版）。",
+                        buttons: ["好"],
+                        links: []
+                    )
                 }
             }
         }.resume()
+    }
+
+    /// links 与按钮一一对应：点哪个按钮就打开对应的链接，最后一个按钮通常表示「稍后/好」
+    private func showUpdateAlert(title: String, message: String,
+                                 buttons: [String], links: [String]) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        for button in buttons { alert.addButton(withTitle: button) }
+
+        let response = alert.runModal()
+        let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        guard index >= 0, index < buttons.count else { return }
+
+        // 只有真正「打开类」按钮才跳转（最后一个是关闭类按钮）
+        guard buttons.count > 1, index < buttons.count - 1 else { return }
+        if index < links.count, let url = URL(string: links[index]) {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     // MARK: - 界面
