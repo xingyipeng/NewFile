@@ -1,0 +1,7 @@
+# 构建产物
+build/
+dist/
+*.iconset/
+
+# macOS
+.DS_Store
